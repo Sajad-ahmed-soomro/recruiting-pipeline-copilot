@@ -73,6 +73,7 @@ export function CreateJobDialog() {
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Paste the job description, required skills, years of experience, etc."
                 rows={8}
+                className="max-h-64 overflow-y-auto"
                 required
               />
             </div>

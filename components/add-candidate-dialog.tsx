@@ -89,6 +89,7 @@ export function AddCandidateDialog({ jobId }: { jobId: string }) {
                 onChange={(e) => setResumeText(e.target.value)}
                 placeholder="Paste the candidate's resume here…"
                 rows={10}
+                className="max-h-72 overflow-y-auto"
                 required
               />
             </div>
