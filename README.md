@@ -1,36 +1,48 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Recruiting Pipeline Copilot
 
-## Getting Started
+A Deep Agent harness for one recruiting workflow: screen candidates against a job, keep a pipeline organized, and draft outreach — built for the Z360 take-home challenge.
 
-First, run the development server:
+## Stack
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- **Frontend**: Next.js (App Router) + Tailwind + shadcn/ui, deployed on Vercel.
+- **Backend/persistence**: Supabase (Postgres + Realtime). No auth — single-tenant demo (see Limitations).
+- **Agent**: LangGraph.js (`@langchain/langgraph`) running server-side in a Next.js Route Handler, powered by Google Gemini (`gemini-3.5-flash-lite` for both the main agent and the screening sub-agent — see `lib/agent/models.ts`. `gemini-2.5-flash` was the initial choice but its free tier caps out at 5 requests/minute, too tight for a multi-step agent turn). LangGraph is provider-agnostic; swapping to Anthropic/OpenAI is a one-file change (swap the chat model class in `graph.ts`, `screenSubAgent.ts`, `tools.ts`).
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## How the harness works
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The agent is a two-node LangGraph loop (`lib/agent/graph.ts`): `agent` (Gemini, bound to tools) ↔ `tools`, looping until the model stops requesting tool calls. The "deep agent" behavior lives in the tools and system prompt rather than as separate hardcoded graph nodes:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- **Visible planning**: the system prompt (`lib/agent/prompts.ts`) requires the model to call `writeTodos` before any multi-step request. That list is persisted to Supabase (`agent_tasks`) and rendered live in the Tasks panel.
+- **Sub-agent delegation**: `screenCandidates` fans out to `lib/agent/screenSubAgent.ts` — a separate, tightly-scoped model call per resume that sees only that one resume and the job rubric (never the recruiter's chat history or other candidates), and returns a structured `{ score, rationale }`. This keeps the main agent's context small and stops one candidate's resume from leaking into another's evaluation. Multiple candidates screen in parallel.
+- **Custom domain tools** (`lib/agent/tools.ts`): `getJob`, `listCandidates`, `screenCandidates`, `updateCandidateStage`, `draftOutreachEmail`, `writeTodos` — each backed by real Supabase reads/writes, not simulated.
+- **Domain knowledge**: a concrete scoring rubric (skills/experience/education/trajectory) and an explicit instruction to ignore protected characteristics even when visible in a resume, baked into the system prompt.
+- **Live UI without response streaming**: the `/api/agent` route runs the graph to completion and returns one JSON reply, but because tools write to Supabase as they run, the Pipeline board and Tasks panel — subscribed via Supabase Realtime — update live *while* the agent is still working, before the chat reply even arrives.
 
-## Learn More
+## Local setup
 
-To learn more about Next.js, take a look at the following resources:
+1. **Install dependencies** (already done if you're reading this in the built repo): `npm install`.
+2. **Create a Supabase project** at [supabase.com](https://supabase.com) (free tier is fine).
+3. Open the SQL Editor in the Supabase dashboard, paste the contents of `supabase/schema.sql`, and run it. This creates the four tables, enables Realtime on `candidates`/`agent_tasks`, and sets permissive read-only RLS policies.
+4. In **Project Settings → API**, copy:
+   - Project URL → `NEXT_PUBLIC_SUPABASE_URL`
+   - `anon` `public` key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `service_role` key (keep secret) → `SUPABASE_SERVICE_ROLE_KEY`
+5. Get a free Google Gemini API key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) → `GOOGLE_API_KEY`.
+6. Fill in `.env.local` (see `.env.example` for the full list).
+7. `npm run dev` and open `http://localhost:3000`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Using it
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. Create a job (title + description/requirements).
+2. Add a few candidates by pasting resume text.
+3. In the chat panel, try: *"Screen all new candidates against this job"* or *"Draft outreach for anyone who scored 80 or above."*
+4. Watch the Pipeline and Tasks tabs update live as the agent works.
 
-## Deploy on Vercel
+## Known limitations (by design, for a weekend-scoped build)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- No PDF/file upload — resumes are pasted as text.
+- No real email sending — outreach is drafted and saved, never sent.
+- No auth — this is a single-tenant demo with permissive RLS. Not suitable for multi-user production use as-is.
+- No automated test suite.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+See the written submission note for what's next with more time.
